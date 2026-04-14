@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAG 最小控制台</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --border: #2d3a4d;
+      --text: #e7edf5;
+      --muted: #8b9cb3;
+      --accent: #3d8bfd;
+      --ok: #3ecf8e;
+      --err: #f56565;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.25rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.875rem; margin-bottom: 1.75rem; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.35rem;
+      margin-bottom: 1.25rem;
+    }
+    section h2 {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 1rem;
+      font-weight: 600;
+    }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.35rem; }
+    .row { display: grid; gap: 0.85rem; margin-bottom: 0.85rem; }
+    @media (min-width: 560px) {
+      .row.cols-2 { grid-template-columns: 1fr 1fr; }
+    }
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      padding: 0.55rem 0.65rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #121a24;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+    input[type="file"] { font-size: 0.85rem; color: var(--muted); }
+    button {
+      appearance: none;
+      border: none;
+      border-radius: 6px;
+      padding: 0.55rem 1rem;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      background: var(--accent);
+      color: #fff;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #2d3f5c; color: var(--text); }
+    pre {
+      margin: 0;
+      padding: 0.85rem;
+      border-radius: 8px;
+      background: #121a24;
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      overflow: auto;
+      max-height: 320px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .hint { font-size: 0.78rem; color: var(--muted); margin-top: 0.65rem; }
+    .status-pill {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .status-pill.ok { background: rgba(62, 207, 142, 0.15); color: var(--ok); }
+    .status-pill.run { background: rgba(61, 139, 253, 0.15); color: var(--accent); }
+    .status-pill.fail { background: rgba(245, 101, 101, 0.15); color: var(--err); }
+    .flex { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>RAG 最小控制台</h1>
+    <p class="sub">上传文档 → 轮询任务 → 检索召回。请从本页同源打开（<code>/ui/</code>），本地开发需设置 <code>CELERY_TASK_ALWAYS_EAGER=true</code> 或启动 Celery Worker。</p>
+
+    <section>
+      <h2>连接与作用域</h2>
+      <div class="row cols-2">
+        <div>
+          <label for="apiPrefix">API 前缀</label>
+          <input type="text" id="apiPrefix" value="/api/v1" autocomplete="off" />
+        </div>
+        <div>
+          <label for="baseUrl">可选 Base（留空则当前站点）</label>
+          <input type="text" id="baseUrl" placeholder="http://127.0.0.1:8000" autocomplete="off" />
+        </div>
+      </div>
+      <div class="row cols-2">
+        <div>
+          <label for="tenantId">tenant_id</label>
+          <input type="text" id="tenantId" placeholder="UUID" />
+        </div>
+        <div>
+          <label for="kbId">kb_id</label>
+          <input type="text" id="kbId" placeholder="UUID" />
+        </div>
+      </div>
+      <button type="button" class="secondary" id="btnSaveScope">保存到本地</button>
+    </section>
+
+    <section>
+      <h2>1. 上传并提交入库</h2>
+      <div class="row">
+        <div>
+          <label for="docTitle">标题（必填，用作文档名）</label>
+          <input type="text" id="docTitle" placeholder="例如：产品说明" />
+        </div>
+      </div>
+      <div class="row">
+        <div class="flex" style="gap: 1rem;">
+          <label class="flex" style="align-items: center; gap: 0.35rem; cursor: pointer;">
+            <input type="radio" name="uploadMode" value="file" checked id="modeFile" />
+            上传文件
+          </label>
+          <label class="flex" style="align-items: center; gap: 0.35rem; cursor: pointer;">
+            <input type="radio" name="uploadMode" value="paste" id="modePaste" />
+            粘贴内容
+          </label>
+        </div>
+      </div>
+      <div class="row" id="rowFile">
+        <div>
+          <label for="file">文件（HTML / PDF / DOCX 等；.txt 内为 HTML 时会自动按 HTML 走 Docling）</label>
+          <input type="file" id="file" />
+        </div>
+      </div>
+      <div class="row" id="rowPaste" style="display: none;">
+        <div>
+          <label for="pasteArea">正文（HTML 将自动用 Docling 转换）</label>
+          <textarea id="pasteArea" rows="10" style="width:100%; padding:0.55rem 0.65rem; border-radius:6px; border:1px solid var(--border); background:#121a24; color:var(--text); font-size:0.85rem;"></textarea>
+        </div>
+      </div>
+      <div class="flex">
+        <button type="button" id="btnUpload">上传并提交</button>
+        <span id="uploadMsg" class="hint"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. 任务状态</h2>
+      <div class="row cols-2">
+        <div>
+          <label for="taskId">task_id</label>
+          <input type="text" id="taskId" readonly placeholder="提交后自动填入" />
+        </div>
+        <div class="flex" style="align-items: flex-end;">
+          <button type="button" class="secondary" id="btnPoll">查询一次</button>
+          <button type="button" class="secondary" id="btnAuto">自动轮询</button>
+        </div>
+      </div>
+      <pre id="taskOut">{}</pre>
+    </section>
+
+    <section>
+      <h2>3. 检索</h2>
+      <div class="row">
+        <div>
+          <label for="query">query</label>
+          <input type="text" id="query" placeholder="输入检索问题" />
+        </div>
+      </div>
+      <div class="row cols-2">
+        <div>
+          <label for="topK">top_k</label>
+          <input type="number" id="topK" value="5" min="1" max="50" />
+        </div>
+        <div class="flex" style="align-items: flex-end;">
+          <button type="button" id="btnSearch">检索</button>
+        </div>
+      </div>
+      <pre id="searchOut">{}</pre>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function apiUrl(path) {
+      const base = $("baseUrl").value.trim().replace(/\/$/, "");
+      const prefix = $("apiPrefix").value.trim().replace(/\/$/, "") || "/api/v1";
+      const p = path.startsWith("/") ? path : "/" + path;
+      if (base) return base + prefix + p;
+      return prefix + p;
+    }
+
+    function loadScope() {
+      $("tenantId").value = localStorage.getItem("rag_tenant_id") || "";
+      $("kbId").value = localStorage.getItem("rag_kb_id") || "";
+      $("baseUrl").value = localStorage.getItem("rag_base_url") || "";
+      $("apiPrefix").value = localStorage.getItem("rag_api_prefix") || "/api/v1";
+    }
+
+    $("btnSaveScope").onclick = () => {
+      localStorage.setItem("rag_tenant_id", $("tenantId").value.trim());
+      localStorage.setItem("rag_kb_id", $("kbId").value.trim());
+      localStorage.setItem("rag_base_url", $("baseUrl").value.trim());
+      localStorage.setItem("rag_api_prefix", $("apiPrefix").value.trim() || "/api/v1");
+      $("uploadMsg").textContent = "已保存";
+      setTimeout(() => { $("uploadMsg").textContent = ""; }, 1500);
+    };
+
+    function syncUploadModeUI() {
+      const paste = $("modePaste").checked;
+      $("rowFile").style.display = paste ? "none" : "block";
+      $("rowPaste").style.display = paste ? "block" : "none";
+    }
+    $("modeFile").onchange = syncUploadModeUI;
+    $("modePaste").onchange = syncUploadModeUI;
+
+    $("btnUpload").onclick = async () => {
+      const tenant = $("tenantId").value.trim();
+      const kb = $("kbId").value.trim();
+      const title = $("docTitle").value.trim();
+      const paste = $("modePaste").checked;
+      const f = $("file").files[0];
+      const pasted = $("pasteArea").value.trim();
+      if (!tenant || !kb) {
+        $("uploadMsg").textContent = "请填写 tenant_id 与 kb_id";
+        return;
+      }
+      if (!title) {
+        $("uploadMsg").textContent = "请填写标题";
+        return;
+      }
+      if (!paste && !f) {
+        $("uploadMsg").textContent = "请选择文件或切换到粘贴内容";
+        return;
+      }
+      if (paste && !pasted) {
+        $("uploadMsg").textContent = "请粘贴正文";
+        return;
+      }
+      const fd = new FormData();
+      fd.append("tenant_id", tenant);
+      fd.append("kb_id", kb);
+      fd.append("title", title);
+      if (paste) fd.append("pasted_content", $("pasteArea").value);
+      else fd.append("file", f);
+      $("btnUpload").disabled = true;
+      $("uploadMsg").textContent = "上传中…";
+      try {
+        const r = await fetch(apiUrl("/ingestion/upload"), { method: "POST", body: fd });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.detail || r.statusText || JSON.stringify(data));
+        $("taskId").value = data.task_id;
+        $("taskOut").textContent = JSON.stringify(data, null, 2);
+        $("uploadMsg").textContent = "已提交 task_id=" + data.task_id;
+      } catch (e) {
+        $("uploadMsg").textContent = "失败: " + e.message;
+      } finally {
+        $("btnUpload").disabled = false;
+      }
+    };
+
+    async function fetchTask() {
+      const tid = $("taskId").value.trim();
+      if (!tid) {
+        $("taskOut").textContent = "无 task_id";
+        return;
+      }
+      const r = await fetch(apiUrl("/ingestion/tasks/" + encodeURIComponent(tid)));
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        $("taskOut").textContent = JSON.stringify(data, null, 2);
+        return;
+      }
+      $("taskOut").textContent = JSON.stringify(data, null, 2);
+    }
+
+    $("btnPoll").onclick = () => fetchTask().catch((e) => { $("taskOut").textContent = String(e); });
+
+    let pollTimer = null;
+    $("btnAuto").onclick = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        $("btnAuto").textContent = "自动轮询";
+        return;
+      }
+      $("btnAuto").textContent = "停止轮询";
+      pollTimer = setInterval(() => fetchTask().catch(() => {}), 2000);
+      fetchTask();
+    };
+
+    $("btnSearch").onclick = async () => {
+      const tenant = $("tenantId").value.trim();
+      const kb = $("kbId").value.trim();
+      const query = $("query").value;
+      const topK = parseInt($("topK").value, 10) || 5;
+      if (!tenant || !kb) {
+        $("searchOut").textContent = "请填写 tenant_id 与 kb_id";
+        return;
+      }
+      $("btnSearch").disabled = true;
+      try {
+        const r = await fetch(apiUrl("/retrieval/search"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tenant_id: tenant, kb_id: kb, query, top_k: topK, filters: {} }),
+        });
+        const data = await r.json().catch(() => ({}));
+        $("searchOut").textContent = JSON.stringify(data, null, 2);
+        if (!r.ok) throw new Error(data.detail || r.statusText);
+      } catch (e) {
+        $("searchOut").textContent = "错误: " + e.message;
+      } finally {
+        $("btnSearch").disabled = false;
+      }
+    };
+
+    loadScope();
+  </script>
+</body>
+</html>

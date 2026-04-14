@@ -1,0 +1,5 @@
+.env
+.env.local
+.env.*.local
+bge-base-zh-v1.5
+node_modules

@@ -1,0 +1,41 @@
+# 本地联调：Postgres +（可选）Redis +（可选）PaddleOCR。主后端设置 OCR_SERVICE_URL=http://127.0.0.1:8890 或 http://ocr:8890（同网络容器名）。
+# Postgres 默认与项目根 .env.example 中 POSTGRES_* 一致（user/db/password/port）；POSTGRES_SCHEMA 由后端使用，不写入容器。
+# 可用环境变量覆盖：POSTGRES_USER、POSTGRES_PASSWORD、POSTGRES_DB、POSTGRES_PORT。
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-law}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-law_agent_secure_password}
+      POSTGRES_DB: ${POSTGRES_DB:-law_kb}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-law} -d ${POSTGRES_DB:-law_kb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  # 拉取 python 基础镜像需能访问 Docker Hub；若报 auth.docker.io / registry-1.docker.io 超时：
+  # 1) Docker Desktop → Settings → Docker Engine 配置 registry-mirrors（如阿里云、DaoCloud 等加速器）；
+  # 2) 或在项目根 .env 设置 OCR_PYTHON_BASE_IMAGE，例如（按你当前环境可用的镜像站替换）：
+  #    OCR_PYTHON_BASE_IMAGE=docker.m.daocloud.io/library/python:3.11-slim-bookworm
+  ocr:
+    build:
+      context: ./ocr
+      args:
+        PYTHON_BASE_IMAGE: ${OCR_PYTHON_BASE_IMAGE:-python:3.11-slim-bookworm}
+    ports:
+      - "8890:8890"
+    environment:
+      PADDLE_OCR_LANG: ch
+
+volumes:
+  pgdata:
